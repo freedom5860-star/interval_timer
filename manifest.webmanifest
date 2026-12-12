@@ -1,10 +1,10 @@
 {
-  "id": "./",
+  "id": "/interval_timer/",
   "name": "インターバルタイマー",
   "short_name": "タイマー",
   "description": "時間①と時間②を交互に繰り返すインターバルタイマー",
-  "start_url": "./",
-  "scope": "./",
+  "start_url": "/interval_timer/",
+  "scope": "/interval_timer/",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#f5f7fb",
