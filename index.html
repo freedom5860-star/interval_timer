@@ -137,6 +137,7 @@
     .app { width: min(100%, 1050px); }
     .timer-view { display: grid; grid-template-columns: minmax(250px, 1fr) minmax(260px, 390px); grid-template-rows: 1fr auto; column-gap: clamp(24px, 6vw, 80px); justify-items: center; align-content: center; }
     .timer-wrap { grid-column: 1; grid-row: 1 / 3; width: min(52vh, 430px); }
+    .time-display { font-size: clamp(34px, 13vh, 76px); }
     .controls { grid-column: 2; grid-row: 1; align-self: end; }
     .status { grid-column: 2; grid-row: 2; align-self: start; margin-top: 12px; }
   }
@@ -158,7 +159,7 @@
     <button class="icon-button" id="settingsOpen" type="button" aria-label="設定を開く" title="設定">
       <svg width="29" height="29" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Z" stroke="currentColor" stroke-width="1.7"/>
-        <path d="m19.4 13.5 1.1.9-1.5 2.6-1.4-.5a7.8 7.8 0 0 1-1.5.9l-.2 1.5h-3l-.3-1.5a7.8 7.8 0 0 1-1.5-.9l-1.4.5-1.5-2.6 1.1-.9a7.2 7.2 0 0 1 0-1.8l-1.1-.9 1.5-2.6 1.4.5a7.8 7.8 0 0 1 1.5-.9l.3-1.5h3l.2 1.5a7.8 7.8 0 0 1 1.5.9l1.4-.5 1.5 2.6-1.1.9a7.2 7.2 0 0 1 0 1.8Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" transform="translate(-1 -1)"/>
+        <path d="m19.4 13.5 1.1.9-1.5 2.6-1.4-.5a7.8 7.8 0 0 1-1.5.9l-.2 1.5h-3l-.3-1.5a7.8 7.8 0 0 1-1.5-.9l-1.4.5-1.5-2.6 1.1-.9a7.2 7.2 0 0 1 0-1.8l-1.1-.9 1.5-2.6 1.4.5a7.8 7.8 0 0 1 1.5-.9l.3-1.5h3l.2 1.5a7.8 7.8 0 0 1 1.5.9l1.4-.5 1.5 2.6-1.1.9a7.2 7.2 0 0 1 0 1.8Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
       </svg>
     </button>
   </header>
@@ -265,14 +266,17 @@
   let settings = { a: 210, b: 60 };
   let phase = "a";
   let running = false;
+  let paused = false;
   let alerting = false;
   let phaseDuration = settings.a;
   let deadline = 0;
   let remainingMs = settings.a * 1000;
+  let alertDeadline = 0;
+  let alertRemainingMs = ALERT_MS;
   let tickHandle = null;
-  let alertHandle = null;
   let audioContext = null;
   let alarmOscillators = [];
+  let wakeLock = null;
 
   function readSettings() {
     try {
@@ -316,8 +320,22 @@
     timerWrap.classList.toggle("alert", isAlert);
   }
 
+  const PLAY_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.8c0-.8.9-1.3 1.6-.9l9.1 5.2a1 1 0 0 1 0 1.8l-9.1 5.2a1 1 0 0 1-1.6-.9V5.8Z"/></svg>';
+  const PAUSE_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>';
+
   function updateButtons() {
-    startButton.disabled = running;
+    // 左ボタンは START → PAUSE → RESUME と状態で切り替える
+    if (!running) {
+      startButton.innerHTML = PLAY_ICON + "START";
+      startButton.setAttribute("aria-label", "スタート");
+    } else if (paused) {
+      startButton.innerHTML = PLAY_ICON + "RESUME";
+      startButton.setAttribute("aria-label", "再開");
+    } else {
+      startButton.innerHTML = PAUSE_ICON + "PAUSE";
+      startButton.setAttribute("aria-label", "一時停止");
+    }
+    startButton.disabled = false;
     stopButton.disabled = !running;
     settingsOpen.disabled = running;
   }
@@ -349,6 +367,43 @@
     return isValidSeconds(total) ? total : null;
   }
 
+  function ensureAudioContext() {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return null;
+    if (!audioContext) audioContext = new AudioContextClass();
+    return audioContext;
+  }
+
+  // iOS Safariはユーザー操作の中で実際に音を再生しないと
+  // AudioContextが解錠されず、後のタイマー音が鳴らないことがある。
+  // START / RESUME のタップの中で無音バッファを再生して解錠する。
+  function unlockAudio() {
+    try {
+      const context = ensureAudioContext();
+      if (!context) return;
+      const buffer = context.createBuffer(1, 1, context.sampleRate);
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(context.destination);
+      source.start(0);
+      if (context.state !== "running") {
+        const resumed = context.resume();
+        if (resumed && resumed.catch) resumed.catch(() => {});
+      }
+    } catch (_) {
+      // 音声が使えない環境でもタイマー自体は動作させる
+    }
+  }
+
+  function resumeAudioContext() {
+    try {
+      if (audioContext && audioContext.state !== "running") {
+        const resumed = audioContext.resume();
+        if (resumed && resumed.catch) resumed.catch(() => {});
+      }
+    } catch (_) {}
+  }
+
   function cancelAlertSound() {
     // STOP操作時は、予約済みの電子音も可能な範囲で即時停止する
     alarmOscillators.forEach((oscillator) => {
@@ -359,10 +414,8 @@
 
   function playAlarm() {
     try {
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      if (!AudioContextClass) return;
-      if (!audioContext) audioContext = new AudioContextClass();
-      if (audioContext.state === "suspended") audioContext.resume();
+      if (!ensureAudioContext()) return;
+      resumeAudioContext();
 
       cancelAlertSound();
       const now = audioContext.currentTime;
@@ -392,68 +445,172 @@
     }
   }
 
-  function beginPhase(nextPhase) {
+  // 実行中だけ画面消灯を防ぐ（対応ブラウザのみ）。
+  // 一時停止・STOP・画面非表示で解除され、復帰時に再取得する。
+  function requestWakeLock() {
+    if (!running || paused || document.hidden) return;
+    if (!("wakeLock" in navigator) || wakeLock) return;
+    navigator.wakeLock.request("screen")
+      .then((sentinel) => {
+        wakeLock = sentinel;
+        sentinel.addEventListener("release", () => {
+          if (wakeLock === sentinel) wakeLock = null;
+        });
+        // 取得を待つ間に一時停止・STOPされていたらすぐ解除する
+        if (!running || paused) releaseWakeLock();
+      })
+      .catch(() => {
+        // 取得できない環境では通常の自動消灯のまま動作する
+      });
+  }
+
+  function releaseWakeLock() {
+    if (!wakeLock) return;
+    const sentinel = wakeLock;
+    wakeLock = null;
+    sentinel.release().catch(() => {});
+  }
+
+  function beginPhase(nextPhase, startAt = Date.now()) {
     phase = nextPhase;
     phaseDuration = settings[phase];
     remainingMs = phaseDuration * 1000;
-    deadline = Date.now() + remainingMs;
+    deadline = startAt + remainingMs;
     alerting = false;
     timerWrap.classList.remove("alert");
-    status.textContent = "RUNNING";
+    if (!paused) status.textContent = "RUNNING";
     render(remainingMs, phaseDuration);
   }
 
-  function enterAlert() {
+  function enterAlert(alertStartAt, shouldPlaySound) {
     alerting = true;
     remainingMs = 0;
+    alertDeadline = alertStartAt + ALERT_MS;
+    alertRemainingMs = Math.max(0, alertDeadline - Date.now());
     render(0, phaseDuration, true);
-    status.textContent = "TIME UP";
-    playAlarm();
-    alertHandle = window.setTimeout(() => {
-      alertHandle = null;
-      if (!running) return;
-      beginPhase(phase === "a" ? "b" : "a");
-    }, ALERT_MS);
+    if (!paused) status.textContent = "TIME UP";
+    if (shouldPlaySound) playAlarm();
+  }
+
+  // 現在時刻からタイマーの位置を再計算する。
+  // バックグラウンドでタイマーが止まっていても、復帰時に
+  // 正しいフェーズ・残り時間へ着地させる。複数サイクルを
+  // またいだ場合はサイクル単位で一気に進める。
+  function syncToNow() {
+    if (!running || paused) return;
+    const now = Date.now();
+    const cycleMs = (settings.a + settings.b) * 1000 + ALERT_MS * 2;
+
+    // 長時間離れていた場合に備え、過ぎたサイクル分をまとめて進める
+    let cycleStart;
+    if (alerting) {
+      cycleStart = alertDeadline - ALERT_MS - phaseDuration * 1000
+        - (phase === "b" ? settings.a * 1000 + ALERT_MS : 0);
+    } else {
+      cycleStart = deadline - phaseDuration * 1000
+        - (phase === "b" ? settings.a * 1000 + ALERT_MS : 0);
+    }
+    const elapsedCycles = Math.floor((now - cycleStart) / cycleMs);
+    if (elapsedCycles > 0) {
+      deadline += elapsedCycles * cycleMs;
+      alertDeadline += elapsedCycles * cycleMs;
+    }
+
+    for (let guard = 0; guard < 8; guard++) {
+      if (alerting) {
+        if (now < alertDeadline) {
+          alertRemainingMs = alertDeadline - now;
+          render(0, phaseDuration, true);
+          status.textContent = "TIME UP";
+          return;
+        }
+        beginPhase(phase === "a" ? "b" : "a", alertDeadline);
+        continue;
+      }
+      remainingMs = deadline - now;
+      if (remainingMs > 0) {
+        render(remainingMs, phaseDuration);
+        status.textContent = "RUNNING";
+        return;
+      }
+      // TIME UPの瞬間を大きく過ぎてから気づいた場合は遅れて鳴らさない
+      enterAlert(deadline, now - deadline <= 1500);
+    }
   }
 
   function tick() {
-    if (!running || alerting) return;
-    remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) {
-      enterAlert();
-      return;
-    }
-    render(remainingMs, phaseDuration);
+    syncToNow();
   }
 
-  async function startTimer() {
+  function startTicking() {
+    if (tickHandle === null) tickHandle = window.setInterval(tick, 100);
+  }
+
+  function stopTicking() {
+    if (tickHandle !== null) {
+      window.clearInterval(tickHandle);
+      tickHandle = null;
+    }
+  }
+
+  function startTimer() {
     if (running) return;
-    // STARTのユーザー操作を起点に音声コンテキストを準備
-    try {
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      if (AudioContextClass && !audioContext) audioContext = new AudioContextClass();
-      if (audioContext && audioContext.state === "suspended") await audioContext.resume();
-    } catch (_) {}
-    phase = "a";
+    // STARTのタップの中で音声を解錠する（iOS対策）
+    unlockAudio();
     running = true;
+    paused = false;
+    phase = "a";
     beginPhase("a");
     updateButtons();
-    tickHandle = window.setInterval(tick, 100);
+    startTicking();
+    requestWakeLock();
+  }
+
+  function pauseTimer() {
+    if (!running || paused) return;
+    syncToNow();
+    const now = Date.now();
+    if (alerting) {
+      alertRemainingMs = Math.max(0, alertDeadline - now);
+    } else {
+      remainingMs = Math.max(0, deadline - now);
+    }
+    paused = true;
+    stopTicking();
+    cancelAlertSound();
+    releaseWakeLock();
+    status.textContent = "PAUSED";
+    render(alerting ? 0 : remainingMs, phaseDuration, alerting);
+    updateButtons();
+  }
+
+  function resumeTimer() {
+    if (!running || !paused) return;
+    // RESUMEのタップの中でも音声を解錠し直す（iOS対策）
+    unlockAudio();
+    paused = false;
+    const now = Date.now();
+    if (alerting) {
+      alertDeadline = now + alertRemainingMs;
+      status.textContent = "TIME UP";
+    } else {
+      deadline = now + remainingMs;
+      status.textContent = "RUNNING";
+    }
+    updateButtons();
+    startTicking();
+    requestWakeLock();
+    syncToNow();
   }
 
   function stopTimer() {
     if (!running) return;
     running = false;
+    paused = false;
     alerting = false;
-    if (tickHandle !== null) {
-      window.clearInterval(tickHandle);
-      tickHandle = null;
-    }
-    if (alertHandle !== null) {
-      window.clearTimeout(alertHandle);
-      alertHandle = null;
-    }
+    stopTicking();
     cancelAlertSound();
+    releaseWakeLock();
     phase = "a";
     phaseDuration = settings.a;
     remainingMs = settings.a * 1000;
@@ -502,8 +659,26 @@
     showTimer();
   });
 
-  startButton.addEventListener("click", startTimer);
+  startButton.addEventListener("click", () => {
+    if (!running) startTimer();
+    else if (paused) resumeTimer();
+    else pauseTimer();
+  });
   stopButton.addEventListener("click", stopTimer);
+
+  // バックグラウンドから戻ったら即座に位置を再計算し、
+  // Wake Lockと音声コンテキストを復旧する
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !running || paused) return;
+    syncToNow();
+    requestWakeLock();
+    resumeAudioContext();
+  });
+  window.addEventListener("pageshow", () => {
+    if (!running || paused) return;
+    syncToNow();
+    requestWakeLock();
+  });
 
   readSettings();
   phaseDuration = settings.a;
@@ -521,5 +696,5 @@ if ("serviceWorker" in navigator) {
   });
 }
 </script>
-\n</body>
+</body>
 </html>
