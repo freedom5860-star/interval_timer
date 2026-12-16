@@ -121,6 +121,7 @@
   }
   .colon { font-size: 22px; color: var(--muted); padding-top: 20px; }
   .unit { color: var(--muted); font-size: 12px; text-align: center; margin-top: 6px; }
+  .setting-card.locked { opacity: .45; }
   .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
   .preset {
     flex: 1 1 calc(25% - 8px); min-width: 64px; min-height: 38px; border: 1px solid var(--line);
@@ -193,7 +194,7 @@
       <h1>タイマー設定</h1>
     </div>
 
-    <div class="setting-card">
+    <div class="setting-card" id="cardA">
       <div class="setting-title"><span class="color-dot"></span>時間①</div>
       <div class="time-inputs">
         <div class="input-group">
@@ -207,6 +208,9 @@
         </div>
       </div>
       <div class="presets" data-target="a">
+        <button class="preset" type="button" data-part="minutes" data-value="0">0分</button>
+        <button class="preset" type="button" data-part="seconds" data-value="0">0秒</button>
+        <button class="preset" type="button" data-part="seconds" data-value="30">30秒</button>
         <button class="preset" type="button" data-seconds="60">1分</button>
         <button class="preset" type="button" data-seconds="180">3分</button>
         <button class="preset" type="button" data-seconds="300">5分</button>
@@ -214,7 +218,7 @@
       </div>
     </div>
 
-    <div class="setting-card">
+    <div class="setting-card" id="cardB">
       <div class="setting-title"><span class="color-dot orange"></span>時間②</div>
       <div class="time-inputs">
         <div class="input-group">
@@ -228,6 +232,9 @@
         </div>
       </div>
       <div class="presets" data-target="b">
+        <button class="preset" type="button" data-part="minutes" data-value="0">0分</button>
+        <button class="preset" type="button" data-part="seconds" data-value="0">0秒</button>
+        <button class="preset" type="button" data-part="seconds" data-value="30">30秒</button>
         <button class="preset" type="button" data-seconds="60">1分</button>
         <button class="preset" type="button" data-seconds="180">3分</button>
         <button class="preset" type="button" data-seconds="300">5分</button>
@@ -337,7 +344,7 @@
     }
     startButton.disabled = false;
     stopButton.disabled = !running;
-    settingsOpen.disabled = running;
+    settingsOpen.disabled = running && !paused;
   }
 
   function showTimer() {
@@ -353,6 +360,16 @@
     $("bMinutes").value = Math.floor(settings.b / 60);
     $("bSeconds").value = settings.b % 60;
     settingsError.textContent = "";
+    // 一時停止中は、計測中のフェーズを変更不可にし、もう一方だけ変更できる
+    const locked = running && paused ? phase : null;
+    for (const target of ["a", "b"]) {
+      const isLocked = target === locked;
+      $("card" + target.toUpperCase()).classList.toggle("locked", isLocked);
+      $(target + "Minutes").disabled = isLocked;
+      $(target + "Seconds").disabled = isLocked;
+      document.querySelectorAll(`.presets[data-target="${target}"] .preset`)
+        .forEach((button) => { button.disabled = isLocked; });
+    }
   }
 
   function readInput(prefix) {
@@ -627,7 +644,7 @@
   }
 
   settingsOpen.addEventListener("click", () => {
-    if (running) return;
+    if (running && !paused) return;
     showSettings();
   });
 
@@ -635,13 +652,34 @@
 
   document.querySelectorAll(".presets").forEach((group) => {
     group.addEventListener("click", (event) => {
-      const button = event.target.closest("button[data-seconds]");
-      if (!button) return;
-      applyPreset(group.dataset.target, Number(button.dataset.seconds));
+      const button = event.target.closest("button.preset");
+      if (!button || button.disabled) return;
+      if (button.dataset.part) {
+        const prefix = group.dataset.target;
+        $(prefix + (button.dataset.part === "minutes" ? "Minutes" : "Seconds")).value = button.dataset.value;
+        settingsError.textContent = "";
+      } else {
+        applyPreset(group.dataset.target, Number(button.dataset.seconds));
+      }
     });
   });
 
   saveSettings.addEventListener("click", () => {
+    if (running && paused) {
+      // 一時停止中は、計測中でないほうだけを保存して一時停止中の画面へ戻る
+      const target = phase === "a" ? "b" : "a";
+      const value = readInput(target);
+      if (value === null) {
+        settingsError.textContent = "1秒〜60分の範囲で設定してください。";
+        return;
+      }
+      settings[target] = value;
+      saveToStorage();
+      status.textContent = "PAUSED";
+      render(alerting ? 0 : remainingMs, phaseDuration, alerting);
+      showTimer();
+      return;
+    }
     if (running) return;
     const a = readInput("a");
     const b = readInput("b");
