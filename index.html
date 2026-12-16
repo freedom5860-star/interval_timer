@@ -122,9 +122,9 @@
   .colon { font-size: 22px; color: var(--muted); padding-top: 20px; }
   .unit { color: var(--muted); font-size: 12px; text-align: center; margin-top: 6px; }
   .setting-card.locked { opacity: .45; }
-  .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+  .presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 18px; }
   .preset {
-    flex: 1 1 calc(25% - 8px); min-width: 64px; min-height: 38px; border: 1px solid var(--line);
+    min-height: 44px; border: 1px solid var(--line);
     background: #fff; border-radius: 10px; color: #536074; font-size: 13px; font-weight: 600;
   }
   .preset:active { background: #edf3fc; }
@@ -208,13 +208,14 @@
         </div>
       </div>
       <div class="presets" data-target="a">
-        <button class="preset" type="button" data-part="minutes" data-value="0">0分</button>
-        <button class="preset" type="button" data-part="seconds" data-value="0">0秒</button>
-        <button class="preset" type="button" data-part="seconds" data-value="30">30秒</button>
-        <button class="preset" type="button" data-seconds="60">1分</button>
-        <button class="preset" type="button" data-seconds="180">3分</button>
-        <button class="preset" type="button" data-seconds="300">5分</button>
-        <button class="preset" type="button" data-seconds="600">10分</button>
+        <button class="preset" type="button" data-part="minutes" data-reset="1">0分</button>
+        <button class="preset" type="button" data-part="minutes" data-add="60">+1分</button>
+        <button class="preset" type="button" data-part="minutes" data-add="300">+5分</button>
+        <button class="preset" type="button" data-part="minutes" data-add="600">+10分</button>
+        <span class="preset-spacer" aria-hidden="true"></span>
+        <span class="preset-spacer" aria-hidden="true"></span>
+        <button class="preset" type="button" data-part="seconds" data-reset="1">0秒</button>
+        <button class="preset" type="button" data-part="seconds" data-add="30">+30秒</button>
       </div>
     </div>
 
@@ -232,13 +233,14 @@
         </div>
       </div>
       <div class="presets" data-target="b">
-        <button class="preset" type="button" data-part="minutes" data-value="0">0分</button>
-        <button class="preset" type="button" data-part="seconds" data-value="0">0秒</button>
-        <button class="preset" type="button" data-part="seconds" data-value="30">30秒</button>
-        <button class="preset" type="button" data-seconds="60">1分</button>
-        <button class="preset" type="button" data-seconds="180">3分</button>
-        <button class="preset" type="button" data-seconds="300">5分</button>
-        <button class="preset" type="button" data-seconds="600">10分</button>
+        <button class="preset" type="button" data-part="minutes" data-reset="1">0分</button>
+        <button class="preset" type="button" data-part="minutes" data-add="60">+1分</button>
+        <button class="preset" type="button" data-part="minutes" data-add="300">+5分</button>
+        <button class="preset" type="button" data-part="minutes" data-add="600">+10分</button>
+        <span class="preset-spacer" aria-hidden="true"></span>
+        <span class="preset-spacer" aria-hidden="true"></span>
+        <button class="preset" type="button" data-part="seconds" data-reset="1">0秒</button>
+        <button class="preset" type="button" data-part="seconds" data-add="30">+30秒</button>
       </div>
     </div>
     <div class="error" id="settingsError" role="alert"></div>
@@ -636,13 +638,6 @@
     updateButtons();
   }
 
-  function applyPreset(target, seconds) {
-    const prefix = target === "a" ? "a" : "b";
-    $(prefix + "Minutes").value = Math.floor(seconds / 60);
-    $(prefix + "Seconds").value = seconds % 60;
-    settingsError.textContent = "";
-  }
-
   settingsOpen.addEventListener("click", () => {
     if (running && !paused) return;
     showSettings();
@@ -654,13 +649,18 @@
     group.addEventListener("click", (event) => {
       const button = event.target.closest("button.preset");
       if (!button || button.disabled) return;
-      if (button.dataset.part) {
-        const prefix = group.dataset.target;
-        $(prefix + (button.dataset.part === "minutes" ? "Minutes" : "Seconds")).value = button.dataset.value;
-        settingsError.textContent = "";
+      const prefix = group.dataset.target;
+      const minutes = Math.max(0, parseInt($(prefix + "Minutes").value, 10) || 0);
+      const seconds = Math.max(0, parseInt($(prefix + "Seconds").value, 10) || 0);
+      let total = minutes * 60 + seconds;
+      if (button.dataset.reset) {
+        total = button.dataset.part === "minutes" ? seconds : minutes * 60;
       } else {
-        applyPreset(group.dataset.target, Number(button.dataset.seconds));
+        total = Math.min(3600, total + Number(button.dataset.add));
       }
+      $(prefix + "Minutes").value = Math.floor(total / 60);
+      $(prefix + "Seconds").value = total % 60;
+      settingsError.textContent = "";
     });
   });
 
