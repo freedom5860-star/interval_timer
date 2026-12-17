@@ -520,16 +520,12 @@
     const now = Date.now();
     const cycleMs = (settings.a + settings.b) * 1000 + ALERT_MS * 2;
 
-    // 長時間離れていた場合に備え、過ぎたサイクル分をまとめて進める
-    let cycleStart;
-    if (alerting) {
-      cycleStart = alertDeadline - ALERT_MS - phaseDuration * 1000
-        - (phase === "b" ? settings.a * 1000 + ALERT_MS : 0);
-    } else {
-      cycleStart = deadline - phaseDuration * 1000
-        - (phase === "b" ? settings.a * 1000 + ALERT_MS : 0);
-    }
-    const elapsedCycles = Math.floor((now - cycleStart) / cycleMs);
+    // 長時間離れていた場合に備え、過ぎたサイクル分をまとめて進める。
+    // 現在の区間（カウントダウン／TIME UP）の終了時刻を基準にする。
+    // サイクル開始を基準にすると、時間②のTIME UP終了（＝サイクル境界）の
+    // 直後に「1サイクル過ぎた」と誤判定し、次フェーズが始まらなくなる。
+    const segmentEnd = alerting ? alertDeadline : deadline;
+    const elapsedCycles = Math.floor((now - segmentEnd) / cycleMs);
     if (elapsedCycles > 0) {
       deadline += elapsedCycles * cycleMs;
       alertDeadline += elapsedCycles * cycleMs;
